@@ -1,0 +1,128 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global safety net default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Resuable Global Helpers
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // Entity Schema Validation
+    function isValidEntity(data) {
+      return data.keys().hasAll(['id', 'userId', 'name', 'type', 'npwp', 'createdAt']) &&
+             data.keys().size() <= 7 &&
+             data.id is string && data.id.size() <= 128 &&
+             data.userId is string && data.userId == request.auth.uid &&
+             data.name is string && data.name.size() > 0 && data.name.size() <= 128 &&
+             data.type is string && (data.type == 'PT' || data.type == 'OP') &&
+             data.npwp is string && data.npwp.size() > 0 && data.npwp.size() <= 32 &&
+             (!data.keys().contains('keterangan') || (data.keterangan is string && data.keterangan.size() <= 5000)) &&
+             data.createdAt is number;
+    }
+
+    // Task Schema Validation
+    function isValidTask(data) {
+      return data.keys().hasAll([
+               'id', 'userId', 'entityId', 'title', 'category', 'periodType', 
+               'periodeLabel', 'status', 'isRecurring', 'recurringTemplate', 
+               'prioritas', 'worksheet', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().size() <= 18 &&
+             data.id is string && data.id.size() <= 128 &&
+             data.userId is string && data.userId == request.auth.uid &&
+             data.entityId is string && data.entityId.size() <= 128 &&
+             data.title is string && data.title.size() > 0 && data.title.size() <= 128 &&
+             data.category is string && (
+               data.category == 'PPH_21' || data.category == 'PPH_23_26' || 
+               data.category == 'PPH_BADAN' || data.category == 'PPH_UMKM' || 
+               data.category == 'PPN' || data.category == 'CEK_INVOICE' || 
+               data.category == 'LAP_KEUANGAN' || data.category == 'REKONSILIASI' || 
+               data.category == 'AUDIT_SUPPORT' || data.category == 'LAINNYA'
+             ) &&
+             data.periodType is string && (
+               data.periodType == 'harian' || data.periodType == 'mingguan' || 
+               data.periodType == 'bulanan' || data.periodType == 'tahunan' || 
+               data.periodType == 'adhoc'
+             ) &&
+             data.periodeLabel is string && data.periodeLabel.size() <= 64 &&
+             data.status is string && (
+               data.status == 'belum' || data.status == 'proses' || 
+               data.status == 'selesai' || data.status == 'terlambat'
+             ) &&
+             data.isRecurring is bool &&
+             data.recurringTemplate is bool &&
+             data.prioritas is string && (
+               data.prioritas == 'tinggi' || data.prioritas == 'sedang' || data.prioritas == 'rendah'
+             ) &&
+             (!data.keys().contains('notes') || (data.notes is string && data.notes.size() <= 10000)) &&
+             (!data.keys().contains('deadlineDJP') || (data.deadlineDJP == null || (data.deadlineDJP is string && data.deadlineDJP.size() <= 32))) &&
+             (!data.keys().contains('deadlineInternal') || (data.deadlineInternal == null || (data.deadlineInternal is string && data.deadlineInternal.size() <= 32))) &&
+             data.worksheet is map &&
+             data.createdAt is number &&
+             data.updatedAt is number &&
+             (!data.keys().contains('completedAt') || (data.completedAt == null || data.completedAt is number));
+    }
+
+
+    // Wajib Pajak (Entities) collection rules
+    match /entities/{entityId} {
+      allow create: if isVerified() && isValidEntity(incoming()) && isValidId(entityId);
+      
+      allow get: if isSignedIn() && existing().userId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      
+      allow delete: if isVerified() && existing().userId == request.auth.uid;
+      
+      allow update: if isVerified() && isValidEntity(incoming()) && existing().userId == request.auth.uid &&
+                      incoming().createdAt == existing().createdAt &&
+                      incoming().userId == existing().userId;
+    }
+
+    // SPT/SSP Tasks collection rules with Global Consistency Invariant
+    match /tasks/{taskId} {
+      allow create: if isVerified() && isValidTask(incoming()) && isValidId(taskId) &&
+                      get(/databases/$(database)/documents/entities/$(incoming().entityId)).data.userId == request.auth.uid;
+
+      allow get: if isSignedIn() && existing().userId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+
+      allow delete: if isVerified() && existing().userId == request.auth.uid;
+
+      allow update: if isVerified() && isValidTask(incoming()) && existing().userId == request.auth.uid &&
+                      incoming().createdAt == existing().createdAt &&
+                      incoming().userId == existing().userId &&
+                      incoming().entityId == existing().entityId && (
+                        // Action 1: Status only transitions
+                        (incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt', 'completedAt'])) ||
+                        // Action 2: Worksheet progression (and possible status auto-triggers)
+                        (incoming().diff(existing()).affectedKeys().hasOnly(['worksheet', 'status', 'updatedAt', 'completedAt'])) ||
+                        // Action 3: General field editing by owner staff
+                        (incoming().diff(existing()).affectedKeys().hasOnly([
+                          'title', 'category', 'periodType', 'periodeLabel', 'prioritas',
+                          'deadlineDJP', 'deadlineInternal', 'notes', 'status', 'isRecurring',
+                          'recurringTemplate', 'updatedAt', 'completedAt'
+                        ]))
+                      );
+    }
+  }
+}

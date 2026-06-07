@@ -15,13 +15,25 @@ import TaskFormModal from "./components/TaskFormModal";
 import WorksheetModal from "./components/WorksheetModal";
 
 import { Entity, Task, TaskStatus } from "./types";
+import { triggerMonthlyRecurringTasks } from "./utils/storage";
+import { onAuthStateChanged } from "firebase/auth";
+import { auth } from "./utils/firebase";
 import {
-  loadEntities,
-  saveEntities,
-  loadTasks,
-  saveTasks,
-  triggerMonthlyRecurringTasks,
-} from "./utils/storage";
+  signInWithGoogle,
+  logOutUser,
+  seedDefaultEntitiesForUser,
+  fetchUserEntities,
+  addEntityToFirestore,
+  updateEntityInFirestore,
+  deleteEntityFromFirestore,
+  fetchUserTasks,
+  saveBulkTasksToFirestore,
+  saveTaskInFirestore,
+  updateTaskStatusInFirestore,
+  deleteTaskFromFirestore,
+  updateTaskInFirestore,
+} from "./utils/firebaseStorage";
+
 
 import { AlertCircle, CheckCircle, Info, Sparkles, LogIn, Lock } from "lucide-react";
 
@@ -57,41 +69,60 @@ export default function App() {
   // Toast Notification states
   const [toasts, setToasts] = useState<{ id: string; message: string; type: "success" | "error" | "info" }[]>([]);
 
-  // Load database once authenticated
+  // Load dynamic database once authenticated via real-time Firebase Auth listener
   useEffect(() => {
-    // Try to auto load user from localStorage session if exists
-    const storedUser = localStorage.getItem("taxdesk_auth_user");
-    if (storedUser) {
-      try {
-        const u = JSON.parse(storedUser);
-        setCurrentUser(u);
-      } catch {
-        // ignore
+    const unsubscribeAuth = onAuthStateChanged(auth, async (user) => {
+      if (user) {
+        setCurrentUser(user);
+        setIsLoggingIn(false);
+        
+        try {
+          // 1. Fetch taxpayer entities owned by user
+          let loadedEntities = await fetchUserEntities(user.uid);
+          if (loadedEntities.length === 0) {
+            // Seed defaults first if taxpayer profile registry is empty
+            loadedEntities = await seedDefaultEntitiesForUser(user.uid);
+            showToast("Database awal berhasil didesentralisasi ke data referensi default PT & OP", "success");
+          }
+          setEntities(loadedEntities);
+
+          // 2. Fetch tasks
+          const loadedTasks = await fetchUserTasks(user.uid);
+
+          // 3. Trigger Monthly auto-recurring tasks (PT getting 5 tasks, OP getting PPh)
+          const { updatedTasks, createdCount, label } = triggerMonthlyRecurringTasks(loadedEntities, loadedTasks);
+
+          if (createdCount > 0) {
+            // Filter and prepare tasks that don't exist yet
+            const incomingNewTasks = updatedTasks.filter((item) => !loadedTasks.some((existing) => existing.id === item.id));
+            const localizedNewTasks = incomingNewTasks.map((t) => ({ ...t, userId: user.uid }));
+            
+            await saveBulkTasksToFirestore(localizedNewTasks);
+            
+            // Re-fetch clean list
+            const finalTasks = await fetchUserTasks(user.uid);
+            setTasks(finalTasks);
+            
+            showToast(
+              `🎉 ${createdCount} Tugas auto-recurring baru berhasil di-generate untuk periode ${label}!`,
+              "success"
+            );
+          } else {
+            setTasks(loadedTasks);
+          }
+        } catch (err: any) {
+          console.error("Firebase sync error:", err);
+          showToast(`Gagal memuat database cloud: ${err.message}`, "error");
+        }
+      } else {
+        setCurrentUser(null);
+        setEntities([]);
+        setTasks([]);
       }
-    }
+    });
+
+    return () => unsubscribeAuth();
   }, []);
-
-  useEffect(() => {
-    if (currentUser) {
-      // 1. Load entities (this triggers standard seeding default 9 entities if empty)
-      const loadedEntities = loadEntities();
-      setEntities(loadedEntities);
-
-      // 2. Load tasks
-      const loadedTasks = loadTasks();
-
-      // 3. Trigger Monthly auto-recurring tasks (PT getting 5 tasks, OP getting PPh)
-      const { updatedTasks, createdCount, label } = triggerMonthlyRecurringTasks(loadedEntities, loadedTasks);
-      setTasks(updatedTasks);
-
-      if (createdCount > 0) {
-        showToast(
-          `🎉 ${createdCount} Tugas auto-recurring baru berhasil di-generate untuk periode ${label}!`,
-          "success"
-        );
-      }
-    }
-  }, [currentUser]);
 
   const showToast = (message: string, type: "success" | "error" | "info" = "success") => {
     const id = Date.now().toString() + Math.random().toString(36).substr(2, 5);
@@ -102,158 +133,150 @@ export default function App() {
     }, 4000);
   };
 
-  const handleLoginSimulated = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!googleEmailInput.trim()) return;
-
+  const handleLoginGoogleReal = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
     setIsLoggingIn(true);
-    setTimeout(() => {
-      const u = {
-        displayName: googleNameInput || "User Accounting",
-        email: googleEmailInput,
-        photoURL: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=120&auto=format&fit=crop&q=80",
-      };
-      localStorage.setItem("taxdesk_auth_user", JSON.stringify(u));
+    try {
+      const u = await signInWithGoogle();
       setCurrentUser(u);
-      setIsLoggingIn(false);
       showToast("Selamat datang kembali! Otentikasi perpajakan Google berhasil.", "success");
-    }, 800);
+    } catch (err: any) {
+      console.error(err);
+      showToast(`Otentikasi dibatalkan: ${err.message || ""}`, "error");
+    } finally {
+      setIsLoggingIn(false);
+    }
   };
 
-  const handleLogout = () => {
-    localStorage.removeItem("taxdesk_auth_user");
+  const handleLogout = async () => {
+    await logOutUser();
     setCurrentUser(null);
     setAiAnalysis("");
     setActiveTab("dashboard");
     showToast("Sesi berhasil diakhiri.", "info");
   };
 
+
   // CRUD Operations: ENTITY
-  const handleAddEntity = (entData: Omit<Entity, "id" | "createdAt">) => {
-    const timestamp = Date.now();
-    const newEnt: Entity = {
-      ...entData,
-      id: `ent-custom-${timestamp}-${Math.random().toString(36).substr(2, 5)}`,
-      createdAt: timestamp,
-    };
-    const updated = [newEnt, ...entities];
-    setEntities(updated);
-    saveEntities(updated);
-    showToast(`Wajib Pajak "${newEnt.name}" berhasil ditambahkan!`, "success");
+  const handleAddEntity = async (entData: Omit<Entity, "id" | "createdAt" | "userId">) => {
+    if (!currentUser) return;
+    try {
+      const newEnt = await addEntityToFirestore(entData, currentUser.uid);
+      setEntities((prev) => [newEnt, ...prev]);
+      showToast(`Wajib Pajak "${newEnt.name}" berhasil ditambahkan!`, "success");
+    } catch (err: any) {
+      showToast(`Gagal menambahkan Wajib Pajak: ${err.message}`, "error");
+    }
   };
 
-  const handleUpdateEntity = (updatedEnt: Entity) => {
-    const updated = entities.map((e) => (e.id === updatedEnt.id ? updatedEnt : e));
-    setEntities(updated);
-    saveEntities(updated);
-    showToast(`Profil "${updatedEnt.name}" berhasil diperbarui`, "success");
+  const handleUpdateEntity = async (updatedEnt: Entity) => {
+    if (!currentUser) return;
+    try {
+      await updateEntityInFirestore(updatedEnt);
+      setEntities((prev) => prev.map((e) => (e.id === updatedEnt.id ? updatedEnt : e)));
+      showToast(`Profil "${updatedEnt.name}" berhasil diperbarui`, "success");
+    } catch (err: any) {
+      showToast(`Gagal memperbarui profil Wajib Pajak: ${err.message}`, "error");
+    }
   };
 
-  const handleDeleteEntity = (id: string) => {
-    const updated = entities.filter((e) => e.id !== id);
-    setEntities(updated);
-    saveEntities(updated);
-    // Also cleanup tasks relating to this entity
-    const cleanedTasks = tasks.filter((t) => t.entityId !== id);
-    setTasks(cleanedTasks);
-    saveTasks(cleanedTasks);
-    showToast("Wajib Pajak beserta tugas terpautnya berhasil dihapus", "info");
+  const handleDeleteEntity = async (id: string) => {
+    if (!currentUser) return;
+    try {
+      await deleteEntityFromFirestore(id, currentUser.uid);
+      setEntities((prev) => prev.filter((e) => e.id !== id));
+      setTasks((prev) => prev.filter((t) => t.entityId !== id));
+      showToast("Wajib Pajak beserta tugas terpautnya berhasil dihapus", "info");
+    } catch (err: any) {
+      showToast(`Gagal menghapus Wajib Pajak: ${err.message}`, "error");
+    }
   };
 
   // CRUD Operations: TASKS
-  const handleSaveTask = (taskData: Omit<Task, "id" | "createdAt" | "updatedAt" | "completedAt"> & { id?: string }) => {
-    const timestamp = Date.now();
-    let updated: Task[] = [];
-
-    if (taskData.id) {
-      // Edit mode
-      updated = tasks.map((t) => {
-        if (t.id === taskData.id) {
-          const finishedComp = taskData.status === "selesai" && t.status !== "selesai" ? timestamp : taskData.status !== "selesai" ? null : t.completedAt;
-          return {
-            ...t,
-            ...taskData,
-            updatedAt: timestamp,
-            completedAt: finishedComp,
-          } as Task;
-        }
-        return t;
-      });
-      showToast("Detail tugas berhasil diperbarui", "success");
-    } else {
-      // Addition mode
-      const newTask: Task = {
-        ...taskData,
-        id: `task-custom-${timestamp}-${Math.random().toString(36).substr(2, 5)}`,
-        createdAt: timestamp,
-        updatedAt: timestamp,
-        completedAt: taskData.status === "selesai" ? timestamp : null,
-      } as Task;
-      updated = [newTask, ...tasks];
-      showToast(`Tugas "${newTask.title}" berhasil dijadwalkan!`, "success");
+  const handleSaveTask = async (taskData: Omit<Task, "id" | "createdAt" | "updatedAt" | "completedAt"> & { id?: string }) => {
+    if (!currentUser) return;
+    try {
+      const saved = await saveTaskInFirestore(taskData, currentUser.uid);
+      const freshlyLoaded = await fetchUserTasks(currentUser.uid);
+      setTasks(freshlyLoaded);
+      setIsTaskFormOpen(false);
+      setEditingTask(null);
+      showToast(taskData.id ? "Detail tugas berhasil diperbarui" : `Tugas "${saved.title}" berhasil dijadwalkan!`, "success");
+    } catch (err: any) {
+      showToast(`Gagal menyimpan tugas: ${err.message}`, "error");
     }
-
-    setTasks(updated);
-    saveTasks(updated);
-    setIsTaskFormOpen(false);
-    setEditingTask(null);
   };
 
-  const handleDeleteTask = (id: string) => {
-    const updated = tasks.filter((t) => t.id !== id);
-    setTasks(updated);
-    saveTasks(updated);
-    showToast("Tugas dibatalkan dan dihapus", "info");
+  const handleDeleteTask = async (id: string) => {
+    if (!currentUser) return;
+    try {
+      await deleteTaskFromFirestore(id);
+      setTasks((prev) => prev.filter((t) => t.id !== id));
+      showToast("Tugas dibatalkan dan dihapus", "info");
+    } catch (err: any) {
+      showToast(`Gagal menghapus tugas: ${err.message}`, "error");
+    }
   };
 
-  const handleUpdateTaskStatusOnly = (taskId: string, newStatus: TaskStatus) => {
-    const updated = tasks.map((t) => {
-      if (t.id === taskId) {
-        return {
-          ...t,
-          status: newStatus,
-          updatedAt: Date.now(),
-          completedAt: newStatus === "selesai" ? Date.now() : null,
-        };
-      }
-      return t;
-    });
-    setTasks(updated);
-    saveTasks(updated);
-    showToast("Status progres diperbarui", "success");
+  const handleUpdateTaskStatusOnly = async (taskId: string, newStatus: TaskStatus) => {
+    if (!currentUser) return;
+    try {
+      await updateTaskStatusInFirestore(taskId, newStatus);
+      setTasks((prev) =>
+        prev.map((t) => {
+          if (t.id === taskId) {
+            return {
+              ...t,
+              status: newStatus,
+              updatedAt: Date.now(),
+              completedAt: newStatus === "selesai" ? Date.now() : null,
+            };
+          }
+          return t;
+        })
+      );
+      showToast("Status progres diperbarui", "success");
+    } catch (err: any) {
+      showToast(`Gagal memperbarui status: ${err.message}`, "error");
+    }
   };
 
   // Worksheet save
-  const handleSaveWorksheet = (taskId: string, worksheetData: Task["worksheet"], forceStatus?: "selesai" | "proses") => {
-    const updated = tasks.map((t) => {
-      if (t.id === taskId) {
-        let finalStatus = t.status;
-        if (forceStatus) {
-          finalStatus = forceStatus;
-        } else {
-          // auto move to 'proses' if they begin ticking off checklist items or fill notes
-          const isChecklistTicked = worksheetData.checklist.some((c) => c.done);
-          const hasFormData = Object.keys(worksheetData.formData).length > 0;
-          if ((isChecklistTicked || hasFormData) && t.status === "belum") {
-            finalStatus = "proses";
-          }
-        }
+  const handleSaveWorksheet = async (taskId: string, worksheetData: Task["worksheet"], forceStatus?: "selesai" | "proses") => {
+    if (!currentUser) return;
+    const taskToSave = tasks.find((t) => t.id === taskId);
+    if (!taskToSave) return;
 
-        return {
-          ...t,
-          status: finalStatus,
-          worksheet: worksheetData,
-          updatedAt: Date.now(),
-          completedAt: finalStatus === "selesai" ? Date.now() : t.completedAt,
-        };
+    let finalStatus = taskToSave.status;
+    if (forceStatus) {
+      finalStatus = forceStatus;
+    } else {
+      // auto move to 'proses' if they begin ticking off checklist items or fill notes
+      const isChecklistTicked = worksheetData.checklist.some((c) => c.done);
+      const hasFormData = Object.keys(worksheetData.formData).length > 0;
+      if ((isChecklistTicked || hasFormData) && taskToSave.status === "belum") {
+        finalStatus = "proses";
       }
-      return t;
-    });
+    }
 
-    setTasks(updated);
-    saveTasks(updated);
-    showToast("Lembar kerja berhasil disimpan!", "success");
+    const timestamp = Date.now();
+    const updatedTask: Task = {
+      ...taskToSave,
+      status: finalStatus,
+      worksheet: worksheetData,
+      updatedAt: timestamp,
+      completedAt: finalStatus === "selesai" ? timestamp : taskToSave.completedAt,
+    };
+
+    try {
+      await updateTaskInFirestore(updatedTask);
+      setTasks((prev) => prev.map((t) => (t.id === taskId ? updatedTask : t)));
+      showToast("Lembar kerja berhasil disimpan!", "success");
+    } catch (err: any) {
+      showToast(`Gagal menyimpan lembar kerja: ${err.message}`, "error");
+    }
   };
+
 
   // Trigger Gemini Workload Analysis assessment via API proxy
   const handleRunAiAnalysis = async () => {
@@ -311,27 +334,48 @@ export default function App() {
   };
 
   // Safe manual trigger to seed original dummy template
-  const handleTriggerSeedOriginal = () => {
-    localStorage.removeItem("taxdesk_entities");
-    localStorage.removeItem("taxdesk_tasks");
-    const originalEntities = loadEntities();
-    setEntities(originalEntities);
-    setTasks([]);
-    // Reload trigger matching period June 2026
-    const { updatedTasks } = triggerMonthlyRecurringTasks(originalEntities, []);
-    setTasks(updatedTasks);
-    showToast("Database berhasil didesentralisasi ke data referensi default PT & OP", "success");
+  const handleTriggerSeedOriginal = async () => {
+    if (!currentUser) return;
+    try {
+      // Clear user's tasks and entities in Firestore, then re-seed
+      const entitiesSnapshot = await fetchUserEntities(currentUser.uid);
+      const deletePromises = entitiesSnapshot.map((ent) => deleteEntityFromFirestore(ent.id, currentUser.uid));
+      await Promise.all(deletePromises);
+      
+      const seeded = await seedDefaultEntitiesForUser(currentUser.uid);
+      setEntities(seeded);
+      setTasks([]);
+      
+      const { updatedTasks } = triggerMonthlyRecurringTasks(seeded, []);
+      const localizedNewTasks = updatedTasks.map((t) => ({ ...t, userId: currentUser.uid }));
+      await saveBulkTasksToFirestore(localizedNewTasks);
+      
+      const freshlyLoadedTasks = await fetchUserTasks(currentUser.uid);
+      setTasks(freshlyLoadedTasks);
+      
+      showToast("Database berhasil didesentralisasi ke data referensi default PT & OP", "success");
+    } catch (err: any) {
+      showToast(`Gagal mereset & menyemai database: ${err.message}`, "error");
+    }
   };
 
   // Clean data erase wipe
-  const handleClearAllLocalData = () => {
-    localStorage.clear();
-    setEntities([]);
-    setTasks([]);
-    setCurrentUser(null);
-    setAiAnalysis("");
-    showToast("Seluruh database & pengaturan lokal berhasil dikosongkan permanen", "info");
+  const handleClearAllLocalData = async () => {
+    if (!currentUser) return;
+    try {
+      const entitiesSnapshot = await fetchUserEntities(currentUser.uid);
+      const deletePromises = entitiesSnapshot.map((ent) => deleteEntityFromFirestore(ent.id, currentUser.uid));
+      await Promise.all(deletePromises);
+      
+      setEntities([]);
+      setTasks([]);
+      setAiAnalysis("");
+      showToast("Seluruh database cloud untuk akun Anda berhasil dikosongkan permanen", "info");
+    } catch (err: any) {
+      showToast(`Gagal mengosongkan database: ${err.message}`, "error");
+    }
   };
+
 
   // Helper shortcut on Dashboard to navigate to single Entity
   const handleSelectEntityFilter = (entityId: string) => {
@@ -453,31 +497,13 @@ export default function App() {
 
           <div className="bg-slate-50/80 p-4 rounded-xl border border-slate-100 text-xs text-slate-600 leading-relaxed text-center space-y-1">
             <p className="font-semibold text-slate-800">Workspace Mandiri Staf Pajak</p>
-            <p>Kelola SPT Masa PPh PT & Orang Pribadi secara terpusat dengan estimasi deadline otomatis</p>
+            <p>Kelola SPT Masa PPh PT & Orang Pribadi secara terpusat dengan sinkronisasi Firebase Cloud Database</p>
           </div>
 
-          {/* Simulated Login input credentials */}
-          <form onSubmit={handleLoginSimulated} className="space-y-4">
-            <div>
-              <label className="block text-[10px] font-extrabold text-slate-500 uppercase tracking-wider mb-1">Akun Surel Google *</label>
-              <input
-                type="email"
-                required
-                placeholder="putra.ebot128@gmail.com"
-                value={googleEmailInput}
-                onChange={(e) => setGoogleEmailInput(e.target.value)}
-                className="w-full text-xs font-semibold px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all text-slate-900"
-              />
-            </div>
-            <div>
-              <label className="block text-[10px] font-extrabold text-slate-500 uppercase tracking-wider mb-1">Nama Tampilan Staff</label>
-              <input
-                type="text"
-                placeholder="Putra Ebot"
-                value={googleNameInput}
-                onChange={(e) => setGoogleNameInput(e.target.value)}
-                className="w-full text-xs font-semibold px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all text-slate-900"
-              />
+          {/* Secure Firebase OAuth button login */}
+          <form onSubmit={handleLoginGoogleReal} className="space-y-4">
+            <div className="text-center text-xs text-slate-400 py-2">
+              Masuk dengan aman menggunakan Google Single Sign-On (SSO) untuk memverifikasi akun Anda.
             </div>
 
             <button
@@ -493,7 +519,7 @@ export default function App() {
           {/* Secure disclaimer footnote */}
           <div className="flex gap-2 items-center justify-center text-[10px] text-slate-400">
             <Lock className="w-3.5 h-3.5" />
-            <span>Kepatuhan enkripsi data lokal SSL aktif</span>
+            <span>Kepatuhan enkripsi data cloud SSL aktif</span>
           </div>
         </div>
 

@@ -1,0 +1,163 @@
+{
+  "entities": {
+    "Entity": {
+      "title": "Wajib Pajak",
+      "description": "Profile of an individual or corporate taxpayer managed by the tax office staff",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique taxpayer entity identifier"
+        },
+        "userId": {
+          "type": "string",
+          "description": "The Google Auth user ID owning this tax record"
+        },
+        "name": {
+          "type": "string",
+          "description": "Wajib Pajak legal name"
+        },
+        "type": {
+          "type": "string",
+          "enum": ["PT", "OP"],
+          "description": "Entity corporate type (PT) or individual type (OP)"
+        },
+        "npwp": {
+          "type": "string",
+          "description": "15-digit or 16-digit NPWP taxpayer registration number"
+        },
+        "keterangan": {
+          "type": "string",
+          "description": "Extra notes or description of business operations"
+        },
+        "createdAt": {
+          "type": "number",
+          "description": "Timestamp indicating when the taxpayer profile was added"
+        }
+      },
+      "required": ["id", "userId", "name", "type", "npwp", "createdAt"]
+    },
+    "Task": {
+      "title": "Tax Task",
+      "description": "Tax compliance task such as SPT Masa or PPh withholding reporting",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique tax task identifier"
+        },
+        "userId": {
+          "type": "string",
+          "description": "The Google Auth user ID owning this task"
+        },
+        "entityId": {
+          "type": "string",
+          "description": "Reference to the taxpayers ID"
+        },
+        "title": {
+          "type": "string",
+          "description": "Compliance task title"
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "PPH_21",
+            "PPH_23_26",
+            "PPH_BADAN",
+            "PPH_UMKM",
+            "PPN",
+            "CEK_INVOICE",
+            "LAP_KEUANGAN",
+            "REKONSILIASI",
+            "AUDIT_SUPPORT",
+            "LAINNYA"
+          ],
+          "description": "Category of taxation or accounting task"
+        },
+        "periodType": {
+          "type": "string",
+          "enum": ["harian", "mingguan", "bulanan", "tahunan", "adhoc"],
+          "description": "Recurrence frequency"
+        },
+        "periodeLabel": {
+          "type": "string",
+          "description": "Tax period representation label like 'Mei 2026'"
+        },
+        "deadlineDJP": {
+          "type": "string",
+          "format": "date",
+          "description": "Official DJP deadline date format YYYY-MM-DD"
+        },
+        "deadlineInternal": {
+          "type": "string",
+          "format": "date",
+          "description": "Internal proactive review deadline date format YYYY-MM-DD"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["belum", "proses", "selesai", "terlambat"],
+          "description": "Task status"
+        },
+        "isRecurring": {
+          "type": "boolean",
+          "description": "Flags if task is auto-recurring"
+        },
+        "recurringTemplate": {
+          "type": "boolean",
+          "description": "Flags if this is an abstract recurring task rule template"
+        },
+        "prioritas": {
+          "type": "string",
+          "enum": ["tinggi", "sedang", "rendah"],
+          "description": "Priority tier of the task"
+        },
+        "notes": {
+          "type": "string",
+          "description": "General task description notes"
+        },
+        "worksheet": {
+          "type": "object",
+          "description": "Execution worksheet data containing sub-checklists and numeric form fields"
+        },
+        "createdAt": {
+          "type": "number",
+          "description": "Epoch timestamp of creation"
+        },
+        "updatedAt": {
+          "type": "number",
+          "description": "Epoch timestamp of last update"
+        },
+        "completedAt": {
+          "type": "number",
+          "description": "Epoch timestamp of completion"
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "entityId",
+        "title",
+        "category",
+        "periodType",
+        "periodeLabel",
+        "status",
+        "isRecurring",
+        "recurringTemplate",
+        "prioritas",
+        "worksheet",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "entities/{entityId}": {
+      "schema": "Entity",
+      "description": "Collection of taxpayer profiles"
+    },
+    "tasks/{taskId}": {
+      "schema": "Task",
+      "description": "Collection of compliance tax tasks linked to taxpayers"
+    }
+  }
+}
