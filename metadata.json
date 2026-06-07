@@ -1,0 +1,6 @@
+{
+  "name": "TaxDesk",
+  "description": "Sistem manajemen tugas khusus untuk profesional accounting dan perpajakan.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
