@@ -81,6 +81,59 @@ Format respons: Berikan dalam bahasa Indonesia, ringkas, gunakan bullet points, 
     }
   });
 
+  // API endpoint: Repair Cases Analysis with Gemini
+  app.post("/api/gemini/analyze_repair", async (req, res) => {
+    try {
+      const { repairCases, currentDate } = req.body;
+
+      if (!repairCases || !Array.isArray(repairCases)) {
+        return res.status(400).json({ error: "Data kasus repair harus berupa array" });
+      }
+
+      const ai = getGeminiClient();
+
+      const formattedCases = repairCases.map((kasus: any) => ({
+        id: kasus.id,
+        nomorInvoice: kasus.nomorInvoice,
+        namaCustomer: kasus.namaCustomer,
+        pelayaran: kasus.pelayaran,
+        nominalInvoice: kasus.nominalInvoice,
+        status: kasus.status,
+        nominalDisetujuiWaive: kasus.nominalDisetujuiWaive ?? "N/A",
+        nominalInvoiceDepo: kasus.nominalInvoiceDepo ?? "N/A",
+        containersCount: kasus.kontainers?.length ?? 0,
+        containersList: kasus.kontainers?.map((k: any) => k.nomorKontainer).join(", ") || "N/A",
+        updatedAt: kasus.updatedAt ? new Date(kasus.updatedAt).toISOString().split("T")[0] : "N/A",
+      }));
+
+      const promptString = `Kamu adalah asisten analisis logistik & keuangan untuk pengelolaan repair kontainer.
+Petunjuk analisis:
+1. Berikan ringkasan status kasus saat ini (berapa aktif, berapa selesai, berapa tertunda/stuck).
+2. Identifikasi potensi bottleneck (misal pelayaran terlalu lambat merespon banding waive, atau refund depo tertunda).
+3. Untuk setiap kasus aktif, berikan rekomendasi langkah aksi konkret (contoh: "Hubungi CS Maersk Line untuk mendesak waive", "Ajukan refund ke depo karena waive disetujui", dll.).
+4. Berikan saran strategi jangka panjang untuk meminimalkan penolakan waive.
+
+Data Kasus Repair:
+${JSON.stringify(formattedCases, null, 2)}
+
+Hari ini: ${currentDate || new Date().toISOString().split("T")[0]}
+Format respons: Berikan dalam bahasa Indonesia yang ramah, profesional, serta solutif. Gunakan bullet points & headings, hindari bahasa teknis yang rumit, dan format markdown yang bersih.`;
+
+      const response = await ai.models.generateContent({
+        model: "gemini-3.5-flash",
+        contents: promptString,
+      });
+
+      const analysisText = response.text || "Tidak ada respon dari Gemini.";
+      res.json({ analysis: analysisText });
+    } catch (error: any) {
+      console.error("Gemini Repair API Error:", error);
+      res.status(500).json({
+        error: error.message || "Terjadi kesalahan saat memproses analisis kasus repair AI.",
+      });
+    }
+  });
+
   // Serve Vite app in development, or compiled files in production
   if (process.env.NODE_ENV !== "production") {
     const vite = await createViteServer({

@@ -14,7 +14,8 @@ import {
   X,
   Menu,
   LogOut,
-  Sparkles
+  Sparkles,
+  Box,
 } from "lucide-react";
 
 interface SidebarProps {
@@ -40,6 +41,7 @@ export default function Sidebar({
     { id: "tasks", label: "Semua Tugas", icon: ClipboardList },
     { id: "calendar", label: "Kalender", icon: CalendarDays },
     { id: "kanban", label: "Kanban Board", icon: KanbanSquare },
+    { id: "repair", label: "Repair Container", icon: Box },
     { id: "settings", label: "Pengaturan", icon: Settings },
   ];
 
@@ -103,23 +105,55 @@ export default function Sidebar({
           <nav className="p-4 space-y-1">
             {menuItems.map((item) => {
               const IconComp = item.icon;
-              const isActive = activeTab === item.id;
+              const isActive = activeTab === item.id || (item.id === "repair" && activeTab === "repair_templates");
               return (
-                <button
-                  key={item.id}
-                  onClick={() => {
-                    setActiveTab(item.id);
-                    setIsOpen(false);
-                  }}
-                  className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg text-sm font-medium transition-all ${
-                    isActive
-                      ? "bg-blue-600 text-white shadow-sm shadow-blue-600/10 font-semibold"
-                      : "text-slate-400 hover:bg-slate-850 hover:text-slate-100"
-                  }`}
-                >
-                  <IconComp className={`w-5 h-5 ${isActive ? "text-white" : "text-slate-450"}`} />
-                  <span>{item.label}</span>
-                </button>
+                <div key={item.id} className="space-y-1">
+                  <button
+                    onClick={() => {
+                      setActiveTab(item.id);
+                      setIsOpen(false);
+                    }}
+                    className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg text-sm font-medium transition-all cursor-pointer ${
+                      isActive
+                        ? "bg-blue-600 text-white shadow-sm shadow-blue-600/10 font-semibold"
+                        : "text-slate-400 hover:bg-slate-850 hover:text-slate-100"
+                    }`}
+                  >
+                    <IconComp className={`w-5 h-5 ${isActive ? "text-white" : "text-slate-450"}`} />
+                    <span>{item.label}</span>
+                  </button>
+                  
+                  {item.id === "repair" && (activeTab === "repair" || activeTab === "repair_templates") && (
+                    <div className="pl-9 pr-1 py-1 space-y-1">
+                      <button
+                        onClick={() => {
+                          setActiveTab("repair");
+                          setIsOpen(false);
+                        }}
+                        className={`w-full text-left py-1.5 px-3 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                          activeTab === "repair"
+                            ? "text-white bg-slate-800"
+                            : "text-slate-400 hover:text-white hover:bg-slate-850"
+                        }`}
+                      >
+                        • Daftar Berkas
+                      </button>
+                      <button
+                        onClick={() => {
+                          setActiveTab("repair_templates");
+                          setIsOpen(false);
+                        }}
+                        className={`w-full text-left py-1.5 px-3 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                          activeTab === "repair_templates"
+                            ? "text-white bg-slate-800"
+                            : "text-slate-400 hover:text-white hover:bg-slate-850"
+                        }`}
+                      >
+                        • Pengaturan Template
+                      </button>
+                    </div>
+                  )}
+                </div>
               );
             })}
           </nav>

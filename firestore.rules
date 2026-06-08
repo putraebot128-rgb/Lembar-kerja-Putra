@@ -12,11 +12,11 @@ service cloud.firestore {
     }
 
     function isVerified() {
-      return isSignedIn() && request.auth.token.email_verified == true;
+      return isSignedIn() && (request.auth.token.email_verified == true || request.auth.token.firebase.sign_in_provider == 'google.com');
     }
 
     function isValidId(id) {
-      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_-]+$');
     }
 
     function incoming() {
@@ -123,6 +123,61 @@ service cloud.firestore {
                           'recurringTemplate', 'updatedAt', 'completedAt'
                         ]))
                       );
+    }
+
+    // Repair Cases collection rules
+    match /repair_cases/{caseId} {
+      allow create: if isVerified() && incoming().userId == request.auth.uid && isValidId(caseId);
+      
+      allow get, list: if isSignedIn() && (resource == null || resource.data.userId == request.auth.uid);
+      
+      allow delete: if isVerified() && existing().userId == request.auth.uid;
+      
+      allow update: if isVerified() && incoming().userId == request.auth.uid && existing().userId == request.auth.uid &&
+                      incoming().createdAt == existing().createdAt &&
+                      incoming().userId == existing().userId;
+    }
+
+    match /repair_kasus/{kasusId} {
+      allow create: if isVerified() && incoming().userId == request.auth.uid && isValidId(kasusId);
+      allow get, list: if isSignedIn() && (resource == null || resource.data.userId == request.auth.uid);
+      allow delete: if isVerified() && existing().userId == request.auth.uid;
+      allow update: if isVerified() && incoming().userId == request.auth.uid && existing().userId == request.auth.uid;
+    }
+
+    match /repair_master_customer/{docId} {
+      allow get: if isSignedIn() && existing().userId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow create: if isVerified() && incoming().userId == request.auth.uid && isValidId(docId);
+      allow update: if isVerified() && incoming().userId == request.auth.uid && existing().userId == request.auth.uid;
+      allow delete: if isVerified() && existing().userId == request.auth.uid;
+    }
+
+    match /repair_master_pelayaran/{docId} {
+      allow get: if isSignedIn() && existing().userId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow create: if isVerified() && incoming().userId == request.auth.uid && isValidId(docId);
+      allow update: if isVerified() && incoming().userId == request.auth.uid && existing().userId == request.auth.uid;
+      allow delete: if isVerified() && existing().userId == request.auth.uid;
+    }
+
+    match /repair_master_depo/{docId} {
+      allow get: if isSignedIn() && existing().userId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow create: if isVerified() && incoming().userId == request.auth.uid && isValidId(docId);
+      allow update: if isVerified() && incoming().userId == request.auth.uid && existing().userId == request.auth.uid;
+      allow delete: if isVerified() && existing().userId == request.auth.uid;
+    }
+
+    // Repair Templates collection rules
+    match /repair_templates/{templateId} {
+      allow create: if isVerified() && incoming().userId == request.auth.uid;
+      
+      allow get, list: if isSignedIn() && (resource == null || resource.data.userId == request.auth.uid);
+      
+      allow delete: if isVerified() && existing().userId == request.auth.uid;
+      
+      allow update: if isVerified() && incoming().userId == request.auth.uid && existing().userId == request.auth.uid;
     }
   }
 }

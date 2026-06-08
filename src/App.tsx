@@ -13,6 +13,13 @@ import KanbanView from "./components/KanbanView";
 import SettingsView from "./components/SettingsView";
 import TaskFormModal from "./components/TaskFormModal";
 import WorksheetModal from "./components/WorksheetModal";
+import { useRepairCases } from "./hooks/useRepairCases";
+import { useRepairTemplates } from "./hooks/useRepairTemplates";
+import { useRepairMaster } from "./hooks/useRepairMaster";
+import RepairList from "./pages/RepairList";
+import RepairForm from "./pages/RepairForm";
+import RepairDetail from "./pages/RepairDetail";
+import RepairTemplates from "./pages/RepairTemplates";
 
 import { Entity, Task, TaskStatus } from "./types";
 import { triggerMonthlyRecurringTasks } from "./utils/storage";
@@ -40,6 +47,42 @@ import { AlertCircle, CheckCircle, Info, Sparkles, LogIn, Lock } from "lucide-re
 export default function App() {
   // Authentication states
   const [currentUser, setCurrentUser] = useState<any | null>(null);
+  
+  // Repair Container States & Hooks
+  const {
+    cases: repairCases,
+    loading: repairCasesLoading,
+    addCase: addRepairCase,
+    updateCase: updateRepairCase,
+    deleteCase: deleteRepairCase,
+    uploadCaseFile,
+  } = useRepairCases(currentUser?.uid || null, currentUser?.displayName || null);
+
+  const {
+    templates: repairTemplates,
+    loading: repairTemplatesLoading,
+    saveTemplate: saveRepairTemplate,
+    resetTemplate: resetRepairTemplate,
+  } = useRepairTemplates(currentUser?.uid || null);
+
+  const {
+    customers: repairCustomers,
+    pelayarans: repairPelayarans,
+    depos: repairDepos,
+    addCustomer: addRepairCustomer,
+    updateCustomer: updateRepairCustomer,
+    removeCustomer: removeRepairCustomer,
+    addPelayaran: addRepairPelayaran,
+    updatePelayaran: updateRepairPelayaran,
+    removePelayaran: removeRepairPelayaran,
+    addDepo: addRepairDepo,
+    updateDepo: updateRepairDepo,
+    removeDepo: removeRepairDepo,
+  } = useRepairMaster(currentUser?.uid || null);
+
+  const [repairSubView, setRepairSubView] = useState<"list" | "form" | "detail">("list");
+  const [selectedRepairCaseId, setSelectedRepairCaseId] = useState<string | null>(null);
+
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [googleEmailInput, setGoogleEmailInput] = useState("putra.ebot128@gmail.com");
   const [googleNameInput, setGoogleNameInput] = useState("Putra Ebot");
@@ -471,6 +514,82 @@ export default function App() {
             onShowToast={showToast}
           />
         );
+      case "repair": {
+        const activeCase = repairCases.find((c) => c.id === selectedRepairCaseId);
+        
+        if (repairSubView === "form") {
+          return (
+            <RepairForm
+              userId={currentUser.uid}
+              editingCase={activeCase || null}
+              customers={repairCustomers}
+              pelayarans={repairPelayarans}
+              depos={repairDepos}
+              onSave={async (caseData) => {
+                if (activeCase) {
+                  await updateRepairCase(caseData);
+                } else {
+                  await addRepairCase(caseData);
+                }
+              }}
+              onCancel={() => setRepairSubView("list")}
+              onShowToast={showToast}
+            />
+          );
+        }
+
+        if (repairSubView === "detail" && activeCase) {
+          return (
+            <RepairDetail
+              kasus={activeCase}
+              customers={repairCustomers}
+              pelayarans={repairPelayarans}
+              depos={repairDepos}
+              user={currentUser}
+              onUpdateCase={updateRepairCase}
+              onBackList={() => setRepairSubView("list")}
+              onShowToast={showToast}
+            />
+          );
+        }
+
+        return (
+          <RepairList
+            cases={repairCases}
+            customers={repairCustomers}
+            pelayarans={repairPelayarans}
+            depos={repairDepos}
+            onSelectCase={(caseId) => {
+              setSelectedRepairCaseId(caseId);
+              setRepairSubView("detail");
+            }}
+            onAddCase={() => {
+              setSelectedRepairCaseId(null);
+              setRepairSubView("form");
+            }}
+            onShowToast={showToast}
+            onAddCustomer={addRepairCustomer}
+            onUpdateCustomer={updateRepairCustomer}
+            onDeleteCustomer={removeRepairCustomer}
+            onAddPelayaran={addRepairPelayaran}
+            onUpdatePelayaran={updateRepairPelayaran}
+            onDeletePelayaran={removeRepairPelayaran}
+            onAddDepo={addRepairDepo}
+            onUpdateDepo={updateRepairDepo}
+            onDeleteDepo={removeRepairDepo}
+          />
+        );
+      }
+      case "repair_templates":
+        return (
+          <RepairTemplates
+            templates={repairTemplates}
+            loading={repairTemplatesLoading}
+            onSaveTemplate={saveRepairTemplate}
+            onResetTemplate={resetRepairTemplate}
+            onShowToast={showToast}
+          />
+        );
       default:
         return <div className="text-center py-20 text-slate-500">Halaman tidak ditemukan.</div>;
     }
@@ -580,6 +699,8 @@ export default function App() {
               {activeTab === "tasks" && "Semua Tugas SPT/SSP"}
               {activeTab === "calendar" && "Batas Waktu DJP & Internal"}
               {activeTab === "kanban" && "Papan Kanban"}
+              {activeTab === "repair" && "Manajemen Repair Kontainer"}
+              {activeTab === "repair_templates" && "Pengaturan Template Dokumen"}
               {activeTab === "settings" && "Konfigurasi Sinyal & Backup"}
             </span>
           </div>

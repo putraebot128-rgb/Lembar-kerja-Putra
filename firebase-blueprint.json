@@ -158,6 +158,14 @@
     "tasks/{taskId}": {
       "schema": "Task",
       "description": "Collection of compliance tax tasks linked to taxpayers"
+    },
+    "repair_cases/{caseId}": {
+      "schema": "RepairCase",
+      "description": "Collection of logistics repair container waiving cases"
+    },
+    "repair_templates/{templateId}": {
+      "schema": "RepairTemplate",
+      "description": "Collection of customizable text templates for emails and authorization letters"
     }
   }
 }
